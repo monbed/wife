@@ -31,7 +31,15 @@ jobs:
             [ -d "img2" ] && find img2 -maxdepth 1 -type f -not -name '.*'
           ) | sort > _site/list.txt
           
-          echo "<html><body><h1>Wife Repository Static API</h1><p>List: <a href='list.txt'>list.txt</a></p><p>Total files: $(wc -l < _site/list.txt)</p></body></html>" > _site/index.html
+          # 每张图片的大小（字节），每行「大小<Tab>路径」，路径与 list.txt 中的写法相同。
+          # 插件同步本地图片时用它判断同名图片的内容是否被替换过
+          for dir in img1 img2; do
+            if [ -d "$dir" ]; then
+              find "$dir" -maxdepth 1 -type f -not -name '.*' -printf '%s\t%p\n'
+            fi
+          done > _site/sizes.txt
+          
+          echo "<html><body><h1>Wife Repository Static API</h1><p>List: <a href='list.txt'>list.txt</a></p><p>Sizes: <a href='sizes.txt'>sizes.txt</a></p><p>Total files: $(wc -l < _site/list.txt)</p></body></html>" > _site/index.html
       - uses: actions/upload-pages-artifact@v3
         with:
           path: './_site'
