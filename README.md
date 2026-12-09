@@ -18,18 +18,18 @@
 
 **图片列表同上**
 
-## Deno Deploy部署
-**相比Cloudflare Workers，优点是免代理访问。**
+## Deno Deploy 部署（已关闭）
 
-**首页：https://dash.deno.com/**
+> **⚠️ 已关闭：Deno Deploy 已停止服务，本文档中的原部署方案不再可用。**
+>
+> - **2026-07-20**：旧版 Deno Deploy（Deploy Classic，控制台 `dash.deno.com`，即本仓库原教程使用的平台）正式关闭。
+> - **2026-10-09**：Deno 团队宣布加入 Cloudflare，Deno Deploy 将于 **2027 年 4 月**彻底停止服务（[官方公告](https://deno.com/blog/cloudflare)）。
+>
+> 因此本仓库已删除原 `Deno Deploy.ts` 部署脚本、对应的部署步骤和控制台截图（D1.png / D2.png）。
 
-**先注册登陆，点击`New Playground`**
-![D1](/D1.png)
-**复制粘贴 [Deno Deploy.ts](https://raw.githubusercontent.com/monbed/wife/refs/heads/main/Deno%20Deploy.ts) 中的代码，然后点击`Save Deploy`。**
-![D2](/D2.png)
-**图片服务器基础 URL填写上面获取到的**
+**替代方案：请改用上方 GitHub / jsDelivr / jsdmirror 直连地址，或使用仓库中的 `Cloudflare Workers.js` 自行部署图片代理。**
 
-**图片列表 URL填写：https://animewife.dpdns.org/list.txt**
+**图片列表 URL保持不变：https://animewife.dpdns.org/list.txt**
 
 ## 致谢
 本仓库大部分图片出自（本人也添加了些）：   
