@@ -1,0 +1,150 @@
+name: Deploy Pages
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+# 最小权限原则：顶层只给只读，各 job 按需声明权限
+permissions:
+  contents: read
+
+# 同一时间只跑一个 Pages 部署，避免多次推送互相覆盖；不取消正在进行的部署
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: read
+    outputs:
+      artifact_name: ${{ steps.build_site.outputs.artifact_name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v6
+
+      - name: Build static API
+        id: build_site
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # 生成中文 locale 以支持拼音排序（失败则回退到 C.UTF-8，不阻断部署）
+          SORT_LOCALE="C.UTF-8"
+          if sudo locale-gen zh_CN.UTF-8 >/dev/null 2>&1 && locale -a | grep -Ei '^zh_CN\.utf-?8$' >/dev/null; then
+            SORT_LOCALE="zh_CN.UTF-8"
+          else
+            echo "::warning::zh_CN.UTF-8 生成失败，将回退使用 C.UTF-8 排序"
+          fi
+
+          mkdir -p _site
+
+          # 收集 img1 / img2 中的所有文件及其大小（字节），格式为「大小<Tab>路径」，并按路径排序。
+          # 插件同步本地图片时用 sizes.txt 判断同名图片的内容是否被替换过
+          {
+            for dir in img1 img2; do
+              if [ -d "$dir" ]; then
+                find "$dir" -maxdepth 1 -type f -not -name '.*' -printf '%s\t%p\n'
+              fi
+            done
+          } | LC_ALL="$SORT_LOCALE" sort -t $'\t' -k2,2 > _site/sizes.txt
+
+          # list.txt 与 sizes.txt 保持完全一致的条目和顺序
+          cut -f2- _site/sizes.txt > _site/list.txt
+
+          # 校验产物非空，避免异常情况下覆盖线上静态 API
+          if [ ! -s _site/list.txt ] || [ ! -s _site/sizes.txt ]; then
+            echo "::error::生成的 list.txt 或 sizes.txt 为空，中止部署"
+            exit 1
+          fi
+
+          TOTAL_FILES=$(wc -l < _site/list.txt | tr -d ' ')
+          cat <<EOF > _site/index.html
+          <!DOCTYPE html>
+          <html lang="zh-CN">
+          <head><meta charset="utf-8"><title>Wife Repository Static API</title></head>
+          <body>
+          <h1>Wife Repository Static API</h1>
+          <p>List: <a href="list.txt">list.txt</a></p>
+          <p>Sizes: <a href="sizes.txt">sizes.txt</a></p>
+          <p>Total files: ${TOTAL_FILES}</p>
+          </body>
+          </html>
+          EOF
+
+          # 带 run_attempt 后缀命名，避免「重新运行全部 job」时与前一次 attempt 的 artifact 重名冲突；
+          # 通过 job output 传给 deploy，确保「仅重跑失败的 deploy job」时仍指向原 artifact
+          echo "artifact_name=github-pages-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+          echo "Built static API: ${TOTAL_FILES} files (sort locale: ${SORT_LOCALE})"
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: ./_site
+          name: ${{ steps.build_site.outputs.artifact_name }}
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url || steps.deployment_retry_1.outputs.page_url || steps.deployment_retry_2.outputs.page_url || steps.deployment_retry_3.outputs.page_url }}
+    steps:
+      # 已知问题（actions/deploy-pages#451 / #458）：
+      # deploy-pages 通过内部 Twirp 接口（ArtifactService/ListArtifacts）查询 artifact，
+      # 只查一次且不重试，且与 REST API 可能不同步。拆分为独立 deploy job 已提供自然缓冲，
+      # 此处再对 deploy-pages 做指数退避重试（绝不重复上传 artifact，避免重名报错）。
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
+        continue-on-error: true
+        with:
+          artifact_name: ${{ needs.build.outputs.artifact_name }}
+
+      - name: Wait before deploy retry 1
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 10
+
+      - name: Deploy to GitHub Pages (retry 1)
+        id: deployment_retry_1
+        if: steps.deployment.outcome == 'failure'
+        uses: actions/deploy-pages@v5
+        continue-on-error: true
+        with:
+          artifact_name: ${{ needs.build.outputs.artifact_name }}
+
+      - name: Wait before deploy retry 2
+        if: steps.deployment_retry_1.outcome == 'failure'
+        run: sleep 30
+
+      - name: Deploy to GitHub Pages (retry 2)
+        id: deployment_retry_2
+        if: steps.deployment_retry_1.outcome == 'failure'
+        uses: actions/deploy-pages@v5
+        continue-on-error: true
+        with:
+          artifact_name: ${{ needs.build.outputs.artifact_name }}
+
+      - name: Wait before deploy retry 3
+        if: steps.deployment_retry_2.outcome == 'failure'
+        run: sleep 60
+
+      - name: Deploy to GitHub Pages (retry 3)
+        id: deployment_retry_3
+        if: steps.deployment_retry_2.outcome == 'failure'
+        uses: actions/deploy-pages@v5
+        with:
+          artifact_name: ${{ needs.build.outputs.artifact_name }}
